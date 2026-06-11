@@ -1,21 +1,39 @@
 import logging
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PwTimeout
 from app.scraper.base import BaseScraper
 from app.data.scrape_result import ScrapeResult
-from app.utilities.price_utils import price_cleaner
+from app.utilities.price_utils import price_cleaner, PriceParseError
+
 logger = logging.getLogger(__name__)
 
+
 class NeweggScraper(BaseScraper):
-    name="newegg"
-    def scrape(self,url:str) -> ScrapeResult:
+    name = "newegg"
+
+    def scrape(self, url: str) -> ScrapeResult:
         with sync_playwright() as p:
             browser = p.firefox.launch(headless=True)
-            page = browser.new_page()
-            page.goto(url)
-            page.wait_for_selector("h1.product-title")
-            title = page.query_selector("h1.product-title").inner_text()
-            price_text = page.query_selector("li.price-current strong").inner_text()
-            price = price_cleaner(price_text)
-            logger.info("Scraped price: %s", price)
-            browser.close()
+            try:
+                page = browser.new_page()
+                page.goto(url, timeout=30000, wait_until="domcontentloaded")
+                page.wait_for_selector("h1.product-title", timeout=15000)
+
+                title_el = page.query_selector("h1.product-title")
+                title = title_el.inner_text().strip() if title_el else None
+
+                price_el = page.query_selector("li.price-current strong")
+                if not price_el:
+                    raise ValueError(f"Price element not found on {url}")
+
+                price = price_cleaner(price_el.inner_text())
+            except PwTimeout as e:
+                logger.error("Timeout scraping Newegg URL %s: %s", url, e)
+                raise TimeoutError(f"Newegg scraper timed out for {url}") from e
+            except PriceParseError as e:
+                logger.error("Failed to parse price from Newegg %s: %s", url, e)
+                raise
+            finally:
+                browser.close()
+
+            logger.info("Scraped Newegg price %.2f for %s", price, title)
             return ScrapeResult(title=title, price=price)

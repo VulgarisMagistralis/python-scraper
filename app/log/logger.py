@@ -1,5 +1,8 @@
 import logging
 
-FORMAT="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+FORMAT = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 
-logging.basicConfig(level=logging.INFO, format=FORMAT)
+
+def setup_logger(level: int = logging.INFO) -> None:
+    """Initialize root logger once. Call from main.py."""
+    logging.basicConfig(level=level, format=FORMAT)

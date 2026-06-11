@@ -1,42 +1,68 @@
 import logging
 from datetime import datetime
 from sqlalchemy.orm import Session
-from app.scraper import get_scraper_for_url
+from app.scraper import get_scraper_for_url, ScraperNotFound
 from app.db.models import Product, PriceHistory
+from app.utilities.price_utils import PriceParseError
+
 logger = logging.getLogger(__name__)
 
+
+class ScrapeFailed(Exception):
+    """Raised when a scraper returns invalid data."""
+
+    pass
+
+
 def check_price(db: Session, product: Product) -> Product | None:
-    """_Calls the scraper. Processes data. Updates DB with product history._
-
-    Args:
-        db (Session): _Local Postgres_\n
-        product (Product): _Currently tracked Product_
-
-    Returns:
-        Product|None: _If data can be turned into a Product otherwise None_
-    """
-    if not product:
-        logger.warning("Product is None, skipping check")
+    """Scrape a product page and persist the price to the database."""
+    if not product or not product.id:
+        logger.warning("Product is None or has no id, skipping check")
         return None
 
-    logger.info("Starting to check price")
-    scraped = get_scraper_for_url(product.url).scrape(product.url)
+    try:
+        scraper = get_scraper_for_url(product.url)
+    except ScraperNotFound as e:
+        logger.error("No scraper for product %s (%s): %s", product.id, product.url, e)
+        return None
 
-    #? Should we skip on title-less data 
-    if scraped.price is None: 
-        logger.warning("Price is not available or couldn't be parsed. Skipping...")
-        return
+    logger.info("Starting price check for product %s: %s", product.id, product.url)
+
+    try:
+        scraped = scraper.scrape(product.url)
+    except (TimeoutError, PriceParseError, ValueError) as e:
+        logger.error(
+            "Scrape failed for product %s (%s): %s", product.id, product.url, e
+        )
+        raise ScrapeFailed(str(e)) from e
+
+    if scraped.price is None or scraped.price <= 0:
+        logger.warning("Invalid price for product %s. Skipping.", product.id)
+        return None
+
     product.title = scraped.title
     product.last_price = scraped.price
     product.last_checked = datetime.now()
-    price_history_data = PriceHistory(product_id=product.id, price=product.last_price, checked_at=product.last_checked)
+
+    history_entry = PriceHistory(
+        product_id=product.id,
+        price=scraped.price,
+        checked_at=product.last_checked,
+    )
+
     try:
-        db.add(price_history_data)
+        db.add(history_entry)
         db.commit()
         db.refresh(product)
-        logger.info("Added price history entry: %s at %s", product.last_price, product.last_checked)        
-    except Exception as e:
+        logger.info(
+            "Updated product %s — price: %.2f", product.id, scraped.price
+        )
+    except Exception:
         db.rollback()
-        logger.error("Failed to update DB for " + product.title)
-        raise e
+        logger.error(
+            "DB commit failed for product %s (%s)", product.id, product.url
+        )
+        raise
+
     return product
+
