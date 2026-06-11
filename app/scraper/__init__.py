@@ -10,7 +10,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-__SCRAPER_REGISTRY: dict[str, BaseScraper] = {
+_SCRAPER_REGISTRY: dict[str, BaseScraper] = {
     "ebay": EbayScraper(),
     "amazon": AmazonScraper(),
     "walmart": WalmartScraper(),
@@ -27,10 +27,14 @@ class ScraperNotFound(Exception):
 
 
 def get_scraper_for_url(url: str) -> BaseScraper:
-    retailer = extract_retailer_from_url(url=url)
-    if retailer not in __SCRAPER_REGISTRY:
+    try:
+        retailer = extract_retailer_from_url(url=url)
+    except ValueError as e:
+        raise ScraperNotFound(str(e)) from e
+
+    if retailer not in _SCRAPER_REGISTRY:
         raise ScraperNotFound(f"No scraper available for domain: {retailer}")
-    return __SCRAPER_REGISTRY[retailer]
+    return _SCRAPER_REGISTRY[retailer]
 
 
 def extract_retailer_from_url(url: str) -> str:
@@ -44,7 +48,7 @@ def extract_retailer_from_url(url: str) -> str:
     if domain.startswith("www."):
         domain = domain[4:]
 
-    for known_domain in __SCRAPER_REGISTRY.keys():
+    for known_domain in _SCRAPER_REGISTRY.keys():
         if known_domain in domain:
             return known_domain
 
